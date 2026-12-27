@@ -6,6 +6,7 @@
 //
 // 错误文案：AuthError 只携带稳定 code + 参数，文案由 i18n.ts 按语言渲染
 // （网关页面按页面语言、dsh 设置卡片按 dsh 语言本地化）。
+import { randomBytes } from 'node:crypto';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import type { PlatformConfig } from './config.js';
@@ -261,6 +262,39 @@ export class AuthService {
     await this.db.touchLogin(user.id);
     await this.db.audit('login_success', { username, ip, userAgent: meta.userAgent });
 
+    const token = jwt.sign(
+      { sub: String(user.id), username: user.username, cv: user.credential_version },
+      this.config.jwtSecret,
+      { expiresIn: TOKEN_TTL },
+    );
+    return { token, username: user.username };
+  }
+
+  /**
+   * SSO login: map a provider-verified identity to a local user (auto-provisioned on
+   * first sight) and issue the normal session token. The first user ever, if in the
+   * admin group, becomes the owner; everyone else is a sub-user with default-closed
+   * permissions. Returns null when the identity is not allowed.
+   */
+  async ssoLogin(
+    identity: { username: string; groups: string[] },
+    opts: { adminGroup: string; allowedGroup: string },
+    meta: RequestMeta = {},
+  ): Promise<{ token: string; username: string } | null> {
+    if (opts.allowedGroup !== '' && !identity.groups.includes(opts.allowedGroup)) return null;
+    // SSO names come from the identity provider: accept short names like "jo".
+    if (!/^[A-Za-z0-9_.@-]{1,64}$/.test(identity.username)) return null;
+    const username = identity.username;
+    let user = await this.db.getUserByUsername(username);
+    if (!user) {
+      const firstAdmin = (await this.db.countUsers()) === 0 && identity.groups.includes(opts.adminGroup);
+      // Random unusable password: SSO accounts never log in with a password.
+      const hash = await bcrypt.hash(randomBytes(32).toString('hex'), BCRYPT_ROUNDS);
+      user = this.db.createUser(username, hash, firstAdmin ? 'admin' : 'user');
+      await this.db.audit('sso_provision', { username, ip: meta.ip, userAgent: meta.userAgent, detail: `role=${user.role}` });
+    }
+    await this.db.touchLogin(user.id);
+    await this.db.audit('login_success', { username, ip: meta.ip, userAgent: meta.userAgent, detail: 'sso' });
     const token = jwt.sign(
       { sub: String(user.id), username: user.username, cv: user.credential_version },
       this.config.jwtSecret,
