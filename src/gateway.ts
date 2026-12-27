@@ -219,6 +219,7 @@ import {
   todayLocal,
 } from './permissions.js';
 import { findDshRoot, applyRemotePatch, restartDshWeb } from './patch.js';
+import { createSsoProvider } from './sso/index.js';
 import { t, resolveGatewayLang, type Lang } from './i18n.js';
 import { isContainerRuntime, type UpdateEngine } from './update.js';
 import { registerMediaRoutes } from './media.js';
@@ -1419,6 +1420,29 @@ export function createGatewayServer(
   const registryAuthorizedSockets = new Set<Duplex>();
   // 不泄露框架信息
   app.disable('x-powered-by');
+  // ── SSO (optional, MCP_SSO_PROVIDER): turn a provider-verified identity into the normal
+  // gateway session cookie so quotas/permissions/audit work the same as password login.
+  // Runs only when there is no valid session; any failure falls through to the login page.
+  if (config.sso !== undefined) {
+    const sso = createSsoProvider(config.sso);
+    const ssoCfg = config.sso;
+    app.use(async (req, res, next) => {
+      try {
+        if (sessionOf(req) !== null) return next();
+        const identity = sso.identify({ headers: req.headers, peer: req.socket.remoteAddress ?? '' });
+        if (identity === null) return next();
+        const result = await auth.ssoLogin(identity, ssoCfg, { ip: req.ip ?? null, userAgent: req.headers['user-agent'] ?? null });
+        if (result === null) return next();
+        const secure = requestIsSecure(req) ? '; Secure' : '';
+        res.append('Set-Cookie', `${COOKIE_NAME}=${result.token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=43200${secure}`);
+        // Make the new session visible to the rest of this very request.
+        req.headers.cookie = `${COOKIE_NAME}=${result.token}` + (req.headers.cookie ? `; ${req.headers.cookie}` : '');
+      } catch (error) {
+        console.warn('[dsh-passwords] sso login failed:', error instanceof Error ? error.message : error);
+      }
+      next();
+    });
+  }
   // 仅解析 /gateway 表单请求；代理请求的 body 必须原样透传给上游
   // （全局 express.json/urlencoded 会消费掉请求流，导致上游收到空 body）
   app.use('/gateway', express.urlencoded({ extended: false }));

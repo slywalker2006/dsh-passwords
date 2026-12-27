@@ -453,3 +453,21 @@ The npm package includes the prebuilt `dist`, installer scripts and linked `docs
 [GNU GPL v3.0 only](https://www.gnu.org/licenses/gpl-3.0.html), full text in [LICENSE](LICENSE).
 
 This project is an independent extension of dsh and is not affiliated with DeepSeek.
+
+## Optional SSO (trusted headers)
+
+Instead of the built-in login, put an authenticating reverse proxy in front of the gateway
+(Authelia forward-auth, Authentik, oauth2-proxy, Caddy/nginx `auth_request`) and let it pass the
+user identity in headers. The first sight of a user auto-creates a sub-user (default-closed
+permissions); the first user ever, if in the admin group, becomes the owner.
+
+```
+MCP_SSO_PROVIDER=trusted-header      # off when unset
+MCP_SSO_ADMIN_GROUP=admins           # group of the first (owner) login
+MCP_SSO_ALLOWED_GROUP=               # optional: only this group may auto-login
+MCP_SSO_TRUSTED_PEERS=127.0.0.1,::1  # TCP peers whose headers are believed
+MCP_SSO_HEADER_USER=Remote-User  MCP_SSO_HEADER_GROUPS=Remote-Groups
+```
+
+Headers are honoured only from `MCP_SSO_TRUSTED_PEERS`; bind the gateway so that only the proxy
+can reach it. New engines are one file in `src/sso/` plus one line in its registry.

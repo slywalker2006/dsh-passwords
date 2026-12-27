@@ -10,6 +10,7 @@ import { spawnSync } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
 import { isFilesystemRootPath, isFullyQualifiedPath, normalizePath, parseEndpointAllowlist } from './permissions.js';
+import { loadSsoConfig, type SsoConfig } from './sso/index.js';
 
 const moduleDir = path.dirname(fileURLToPath(import.meta.url));
 // dsh 进程里没有本项目的 .env（通过 DSH_PASSWORDS_ENV_FILE 显式指定网关 .env 路径）。
@@ -48,6 +49,10 @@ const MANAGED_ENV_KEYS = [
   'MCP_GATEWAY_TLS_CERT', 'MCP_GATEWAY_TLS_KEY', 'MCP_GATEWAY_DOMAIN', 'MCP_GATEWAY_PUBLIC_HOST',
   'MCP_GATEWAY_REDIRECT_PORT', 'MCP_GATEWAY_ACME_EMAIL', 'MCP_GATEWAY_ACME_STAGING',
   'MCP_GATEWAY_UPSTREAM_TLS_VERIFY', 'MCP_GATEWAY_SSH_ENDPOINTS',
+  'MCP_SSO_PROVIDER', 'MCP_SSO_ADMIN_GROUP', 'MCP_SSO_ALLOWED_GROUP', 'MCP_SSO_TRUSTED_PEERS',
+  'MCP_SSO_HEADER_USER', 'MCP_SSO_HEADER_GROUPS', 'MCP_SSO_HEADER_EMAIL',
+  'MCP_SSO_PROVIDER', 'MCP_SSO_ADMIN_GROUP', 'MCP_SSO_ALLOWED_GROUP', 'MCP_SSO_TRUSTED_PEERS',
+  'MCP_SSO_HEADER_USER', 'MCP_SSO_HEADER_GROUPS', 'MCP_SSO_HEADER_EMAIL',
   // Upper bound (ms) for waiting on upstream response headers. Workspace inventory
   // enumeration can far exceed the 60s default on large session corpora; if this key
   // is not managed, a .env value never reaches the gateway process and the 504
@@ -213,6 +218,8 @@ export interface PlatformConfig {
    * 该表只保留无法由宿主运行时登记的传统 HTTP/WS 端点和 owner-only 面。
    */
   endpointRules: string[];
+  /** Optional SSO (MCP_SSO_PROVIDER); absent = password login only. */
+  sso?: SsoConfig;
   /**
    * 管理员目录选择器安全起点（`MCP_GATEWAY_DIRECTORY_PICKER_ROOTS`）：逗号/换行分隔的
    * 绝对路径。未配置时为 `[os.homedir()]`；全盘根与相对路径在解析时即被丢弃，绝不让
@@ -344,6 +351,7 @@ export function loadConfig(options: { requireSetupKey?: boolean; env?: NodeJS.Pr
   const endpointRules = parseEndpointAllowlist(env[SSH_ENDPOINT_ENV], SSH_ENDPOINT_ENV);
 
   return {
+    sso: loadSsoConfig(env),
     setupKey,
     dbPath: dbPathResolved,
     dbEncKey: readEnv('MCP_DB_ENC_KEY', ''),
